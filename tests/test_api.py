@@ -1,12 +1,14 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from threading import get_ident
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from sklearn.pipeline import Pipeline
 
 import app.main as main_module
-from app.model_loader import load_model
+from app.model_loader import Prediction, load_model, predict
 from train_model import train_model
 
 VALID_PAYLOAD = {
@@ -112,4 +114,65 @@ def test_startup_without_model(
     )
 
     with pytest.raises(FileNotFoundError), TestClient(main_module.app):
+        pass
+
+
+@pytest.mark.parametrize("mode", ["direct", "threadpool"])
+def test_inference_execution_mode(
+    mode: str,
+    api_model_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread_ids: dict[str, int] = {}
+    loaded_model = load_model(api_model_path)
+
+    def tracked_load_model() -> Pipeline:
+        thread_ids["event_loop"] = get_ident()
+        return loaded_model
+
+    def tracked_predict(
+        model: Pipeline,
+        features: Sequence[float],
+    ) -> Prediction:
+        thread_ids["inference"] = get_ident()
+        return predict(model, features)
+
+    monkeypatch.setenv("INFERENCE_MODE", mode)
+
+    monkeypatch.setattr(
+        main_module,
+        "load_model",
+        tracked_load_model,
+    )
+
+    monkeypatch.setattr(
+        main_module,
+        "predict",
+        tracked_predict,
+    )
+
+    with TestClient(main_module.app) as client:
+        response = client.post("/predict", json=VALID_PAYLOAD)
+
+    assert response.status_code == 200
+    assert response.json()["prediction"] == "setosa"
+
+    if mode == "direct":
+        assert thread_ids["inference"] == thread_ids["event_loop"]
+    else:
+        assert thread_ids["inference"] != thread_ids["event_loop"]
+
+
+def test_invalid_inference_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "invalid")
+
+    with (
+        pytest.raises(
+            ValueError,
+            match="INFERENCE_MODE",
+        ),
+        TestClient(main_module.app),
+    ):
         pass
