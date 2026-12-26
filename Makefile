@@ -1,10 +1,13 @@
-.PHONY: install train test lint format typecheck security check
+.PHONY: install train run test lint format typecheck security check
 
 install:
 	poetry install
 
 train:
 	poetry run python train_model.py
+
+run:
+	poetry run uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 test:
 	poetry run pytest -v
