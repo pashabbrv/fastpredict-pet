@@ -1,13 +1,21 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from os import getenv
+from time import perf_counter_ns
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from sklearn.pipeline import Pipeline
+from starlette.middleware.base import RequestResponseEndpoint
 
+from app.metrics import RequestMetrics
 from app.model_loader import load_model, predict
-from app.schemas import InputData, PredictionResponse
+from app.schemas import (
+    HealthResponse,
+    InputData,
+    MetricsResponse,
+    PredictionResponse,
+)
 
 
 @asynccontextmanager
@@ -19,12 +27,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.model = load_model()
     app.state.inference_mode = inference_mode
+    app.state.metrics = RequestMetrics()
 
     try:
         yield
     finally:
         del app.state.model
         del app.state.inference_mode
+        del app.state.metrics
 
 
 app = FastAPI(
@@ -33,6 +43,25 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def collect_metrics(
+    request: Request,
+    call_next: RequestResponseEndpoint,
+) -> Response:
+    start = perf_counter_ns()
+    status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        duration_ms = (perf_counter_ns() - start) / 1_000_000
+
+        metrics: RequestMetrics = request.app.state.metrics
+        metrics.record(status_code, duration_ms)
 
 
 @app.post("/predict", response_model=PredictionResponse)
@@ -53,3 +82,29 @@ async def predict_endpoint(
         )
 
     return PredictionResponse(**result)
+
+
+@app.get("/health", response_model=HealthResponse)
+async def health(
+    request: Request,
+    response: Response,
+) -> HealthResponse:
+    model_loaded = getattr(request.app.state, "model", None) is not None
+
+    if not model_loaded:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return HealthResponse(
+        status="ok" if model_loaded else "unavailable",
+        model_loaded=model_loaded,
+    )
+
+
+@app.get("/metrics", response_model=MetricsResponse)
+async def get_metrics(request: Request) -> MetricsResponse:
+    metrics: RequestMetrics = request.app.state.metrics
+
+    return MetricsResponse(
+        **metrics.snapshot(),
+        inference_mode=request.app.state.inference_mode,
+    )

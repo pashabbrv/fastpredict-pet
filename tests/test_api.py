@@ -176,3 +176,60 @@ def test_invalid_inference_mode(
         TestClient(main_module.app),
     ):
         pass
+
+
+def test_health(client: TestClient) -> None:
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "model_loaded": True,
+    }
+
+
+def test_health_without_model(client: TestClient) -> None:
+    original_model = main_module.app.state.model
+
+    try:
+        main_module.app.state.model = None
+        response = client.get("/health")
+    finally:
+        main_module.app.state.model = original_model
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unavailable",
+        "model_loaded": False,
+    }
+
+
+def test_initial_metrics(client: TestClient) -> None:
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+
+    metrics = response.json()
+
+    assert metrics["total_requests"] == 0
+    assert metrics["failed_requests"] == 0
+    assert metrics["average_response_time_ms"] == 0.0
+    assert metrics["status_codes"] == {}
+
+
+def test_metrics_record_requests(client: TestClient) -> None:
+    assert client.post("/predict", json=VALID_PAYLOAD).status_code == 200
+    assert client.post("/predict", json={}).status_code == 422
+    assert client.get("/health").status_code == 200
+
+    response = client.get("/metrics")
+    metrics = response.json()
+
+    assert response.status_code == 200
+    assert metrics["total_requests"] == 3
+    assert metrics["failed_requests"] == 1
+    assert metrics["average_response_time_ms"] > 0
+    assert metrics["status_codes"] == {
+        "200": 2,
+        "422": 1,
+    }
