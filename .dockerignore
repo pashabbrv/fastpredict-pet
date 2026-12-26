@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+venv
+.idea
+.vscode
+
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+.env
+tests
+load_test
+reports
