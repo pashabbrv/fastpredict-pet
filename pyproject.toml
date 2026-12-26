@@ -23,6 +23,8 @@ check_untyped_defs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+
 [dependency-groups]
 dev = [
     "pytest (>=9.2.0,<10.0.0)",
@@ -33,3 +35,7 @@ dev = [
     "pre-commit (>=4.7.0,<5.0.0)",
     "locust (>=2.48.0,<3.0.0)"
 ]
+
+[[tool.mypy.overrides]]
+module = ["sklearn", "sklearn.*", "joblib", "joblib.*"]
+ignore_missing_imports = true
