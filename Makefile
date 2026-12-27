@@ -1,6 +1,6 @@
 MODE ?= threadpool
 
-.PHONY: install train run test lint format typecheck security check docker-build docker-run docker-stop
+.PHONY: install train run test lint format typecheck security check docker-build docker-run docker-stop test-load
 
 install:
 	poetry install
@@ -41,3 +41,7 @@ docker-run:
 
 docker-stop:
 	docker rm -f fastpredict
+
+test-load:
+	poetry run python -c "from pathlib import Path; Path('reports').mkdir(exist_ok=True)"
+	poetry run locust -f load_test/locustfile.py --headless --host http://127.0.0.1:8000 --users 50 --spawn-rate 10 --run-time 65s --reset-stats --stop-timeout 5 --csv reports/$(MODE) --html reports/$(MODE).html
