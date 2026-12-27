@@ -1,4 +1,6 @@
-.PHONY: install train run test lint format typecheck security check
+MODE ?= threadpool
+
+.PHONY: install train run test lint format typecheck security check docker-build docker-run docker-stop
 
 install:
 	poetry install
@@ -30,3 +32,12 @@ check:
 	poetry run mypy app train_model.py tests
 	poetry run bandit -r app train_model.py
 	poetry run pytest
+
+docker-build:
+	docker build -t fastpredict:local .
+
+docker-run:
+	docker run -d --name fastpredict -p 127.0.0.1:8000:8000 -e INFERENCE_MODE=$(MODE) fastpredict:local
+
+docker-stop:
+	docker rm -f fastpredict

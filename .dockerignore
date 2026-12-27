@@ -5,12 +5,20 @@ venv
 .idea
 .vscode
 
-__pycache__
+**/__pycache__
+**/*.pyc
+
 .pytest_cache
 .mypy_cache
 .ruff_cache
+.coverage
+htmlcov
 
 .env
+.poetry
+poetry.toml
+
 tests
 load_test
 reports
+*.log
