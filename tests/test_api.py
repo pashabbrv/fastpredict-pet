@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from threading import get_ident
@@ -233,3 +234,53 @@ def test_metrics_record_requests(client: TestClient) -> None:
         "200": 2,
         "422": 1,
     }
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "1e999", "1e308"])
+def test_extreme_numbers_return_json(client: TestClient, number: str) -> None:
+    response = client.post(
+        "/predict",
+        content=json.dumps(VALID_PAYLOAD).replace("5.1", number),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "sepal_length"]
+
+
+def test_predict_without_model(client: TestClient) -> None:
+    main_module.app.state.model = None
+    response = client.post("/predict", json=VALID_PAYLOAD)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Model unavailable"}
+
+
+@pytest.mark.parametrize("mode", ["direct", "threadpool"])
+def test_inference_failure(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", mode)
+    monkeypatch.setattr(main_module, "predict", Mock(side_effect=RuntimeError("private")))
+    with TestClient(main_module.app, raise_server_exceptions=False) as client:
+        response = client.post("/predict", json=VALID_PAYLOAD)
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal server error"}
+        assert client.get("/metrics").json()["predictions"]["status_codes"] == {"500": 1}
+
+
+def test_prediction_metrics_exclude_probes(client: TestClient) -> None:
+    client.get("/health")
+    client.get("/metrics")
+    client.post("/predict", json=VALID_PAYLOAD)
+    client.post("/predict", json={})
+    metrics = client.get("/metrics").json()
+    assert metrics["total_requests"] == 4
+    assert metrics["predictions"]["total_requests"] == 2
+    assert metrics["predictions"]["failed_requests"] == 1
+    assert metrics["predictions"]["status_codes"] == {"200": 1, "422": 1}
+
+
+def test_health_openapi(client: TestClient) -> None:
+    spec = client.get("/openapi.json").json()
+    responses = spec["paths"]["/health"]["get"]["responses"]
+    for code, expected in [("200", "ok"), ("503", "unavailable")]:
+        ref = responses[code]["content"]["application/json"]["schema"]["$ref"]
+        schema = spec["components"]["schemas"][ref.split("/")[-1]]
+        assert schema["properties"]["status"]["const"] == expected

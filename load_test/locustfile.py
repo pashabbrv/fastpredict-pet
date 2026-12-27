@@ -38,6 +38,7 @@ class PredictionUser(HttpUser):
 
             if (
                 result.get("prediction") != "setosa"
+                or isinstance(confidence, bool)
                 or not isinstance(confidence, (int, float))
                 or not 0 <= confidence <= 1
             ):

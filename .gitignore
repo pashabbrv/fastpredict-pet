@@ -28,3 +28,5 @@ poetry.toml
 # Reports and logs
 reports/
 *.log
+logs/
+fastpredict-*.zip

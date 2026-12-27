@@ -19,6 +19,7 @@ from app.model_loader import (
     predict_raw,
 )
 
+# artifacts/model.pkl is trained and served with scikit-learn 1.7.2.
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
 

@@ -1,10 +1,14 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+
+# Technical input ceiling for the Iris pipeline, not a biological cutoff.
+MAX_FEATURE = float(np.finfo(np.float32).max)
 
 PositiveFeature = Annotated[
     float,
-    Field(gt=0, strict=True, allow_inf_nan=False),
+    Field(gt=0, le=MAX_FEATURE, strict=True, allow_inf_nan=False),
 ]
 
 
@@ -31,13 +35,26 @@ class PredictionResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    status: str
-    model_loaded: bool
+    status: Literal["ok"]
+    model_loaded: Literal[True]
 
 
-class MetricsResponse(BaseModel):
+class UnavailableResponse(BaseModel):
+    status: Literal["unavailable"]
+    model_loaded: Literal[False]
+
+
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+class RequestStats(BaseModel):
     total_requests: int
     failed_requests: int
     average_response_time_ms: float
     status_codes: dict[int, int]
-    inference_mode: str
+
+
+class MetricsResponse(RequestStats):
+    predictions: RequestStats
+    inference_mode: Literal["direct", "threadpool"]

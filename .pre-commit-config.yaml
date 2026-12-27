@@ -17,14 +17,14 @@ repos:
 
       - id: mypy
         name: Mypy
-        entry: poetry run mypy app train_model.py tests
+        entry: poetry run mypy app train_model.py tests load_test
         language: system
         pass_filenames: false
         always_run: true
 
       - id: bandit
         name: Bandit
-        entry: poetry run bandit -r app train_model.py
+        entry: poetry run bandit -r app train_model.py load_test
         language: system
         pass_filenames: false
         always_run: true

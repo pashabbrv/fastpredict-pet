@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - dev
   pull_request:
     branches:
       - main
@@ -64,7 +63,7 @@ jobs:
           for mode in direct threadpool; do
             make docker-run MODE="$mode"
 
-            curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 \
+            curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
               http://127.0.0.1:8000/health |
               python3 -c 'import json, sys; assert json.load(sys.stdin) == {"status": "ok", "model_loaded": True}'
 

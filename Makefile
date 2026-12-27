@@ -23,16 +23,16 @@ format:
 	poetry run ruff format .
 
 typecheck:
-	poetry run mypy app train_model.py tests
+	poetry run mypy app train_model.py tests load_test
 
 security:
-	poetry run bandit -r app train_model.py
+	poetry run bandit -r app train_model.py load_test
 
 check:
 	poetry run ruff check .
 	poetry run ruff format --check .
-	poetry run mypy app train_model.py tests
-	poetry run bandit -r app train_model.py
+	poetry run mypy app train_model.py tests load_test
+	poetry run bandit -r app train_model.py load_test
 	poetry run pytest
 
 docker-build:
@@ -45,5 +45,6 @@ docker-stop:
 	docker rm -f fastpredict
 
 test-load:
+	poetry run python load_test/check_mode.py $(PORT) $(MODE)
 	poetry run python -c "from pathlib import Path; Path('reports').mkdir(exist_ok=True)"
-	poetry run locust -f load_test/locustfile.py --headless --host http://127.0.0.1:$(PORT) --users 50 --spawn-rate 10 --run-time 65s --reset-stats --stop-timeout 5 --csv reports/$(MODE) --html reports/$(MODE).html
+	poetry run locust -f load_test/locustfile.py --headless --host http://127.0.0.1:$(PORT) --users 50 --spawn-rate 50 --run-time 60s --reset-stats --stop-timeout 5 --csv reports/$(MODE) --html reports/$(MODE).html

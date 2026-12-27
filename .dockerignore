@@ -22,3 +22,5 @@ tests
 load_test
 reports
 *.log
+logs/
+fastpredict-*.zip
