@@ -1,16 +1,26 @@
 import json
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import get_ident
+from threading import Event, get_ident
 from unittest.mock import Mock
 
+import joblib
 import pytest
 from fastapi.testclient import TestClient
+from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 import app.main as main_module
 from app.model_loader import Prediction, load_model, predict
 from train_model import train_model
+
+PREDICTION_SAMPLES = [
+    ([5.1, 3.5, 1.4, 0.2], "setosa"),
+    ([6.0, 2.9, 4.5, 1.5], "versicolor"),
+    ([6.5, 3.0, 5.8, 2.2], "virginica"),
+]
 
 VALID_PAYLOAD = {
     "sepal_length": 5.1,
@@ -42,15 +52,19 @@ def client(
         yield test_client
 
 
-def test_predict_success(client: TestClient) -> None:
-    response = client.post("/predict", json=VALID_PAYLOAD)
+@pytest.mark.parametrize("features, expected", PREDICTION_SAMPLES)
+def test_predict_success(client: TestClient, features: list[float], expected: str) -> None:
+    model = main_module.app.state.model
+    probabilities = model.predict_proba([features])[0]
+    index = list(model.classes_).index(expected)
+    response = client.post("/predict", json=dict(zip(VALID_PAYLOAD, features, strict=True)))
 
     assert response.status_code == 200
 
     result = response.json()
 
-    assert result["prediction"] == "setosa"
-    assert 0.0 <= result["confidence"] <= 1.0
+    assert result["prediction"] == expected
+    assert result["confidence"] == pytest.approx(float(probabilities[index]))
 
 
 @pytest.mark.parametrize(
@@ -90,16 +104,16 @@ def test_model_loaded_once(
     api_model_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    loader = Mock(return_value=load_model(api_model_path))
-
-    monkeypatch.setattr(main_module, "load_model", loader)
+    loader = Mock(wraps=joblib.load)
+    monkeypatch.setattr(joblib, "load", loader)
+    monkeypatch.setattr(main_module, "load_model", lambda: load_model(api_model_path))
 
     with TestClient(main_module.app) as client:
         for _ in range(5):
             response = client.post("/predict", json=VALID_PAYLOAD)
             assert response.status_code == 200
 
-        loader.assert_called_once()
+        loader.assert_called_once_with(api_model_path)
 
     assert not hasattr(main_module.app.state, "model")
 
@@ -284,3 +298,98 @@ def test_health_openapi(client: TestClient) -> None:
         ref = responses[code]["content"]["application/json"]["schema"]["$ref"]
         schema = spec["components"]["schemas"][ref.split("/")[-1]]
         assert schema["properties"]["status"]["const"] == expected
+
+
+def test_startup_rejects_incompatible_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scaler = StandardScaler().fit([[1.0] * 4, [2.0] * 4, [3.0] * 4])
+    classifier = LogisticRegression().fit(
+        [[1.0] * 3, [2.0] * 3, [3.0] * 3], ["setosa", "versicolor", "virginica"]
+    )
+    path = tmp_path / "model.pkl"
+    joblib.dump(Pipeline([("scaler", scaler), ("classifier", classifier)]), path)
+
+    assert load_model(path).n_features_in_ == 4
+    monkeypatch.setattr(main_module, "load_model", lambda: load_model(path))
+    with pytest.raises(ValueError, match="expecting 3 features"), TestClient(main_module.app):
+        pass
+
+
+@pytest.mark.parametrize("features, expected", PREDICTION_SAMPLES)
+@pytest.mark.parametrize("mode", ["direct", "threadpool"])
+def test_checked_in_artifact(
+    monkeypatch: pytest.MonkeyPatch, features: list[float], expected: str, mode: str
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", mode)
+    with TestClient(main_module.app) as client:
+        model = main_module.app.state.model
+        probabilities = model.predict_proba([features])[0]
+        index = list(model.classes_).index(expected)
+        response = client.post("/predict", json=dict(zip(VALID_PAYLOAD, features, strict=True)))
+        assert response.status_code == 200
+        assert response.json()["prediction"] == expected
+        assert response.json()["confidence"] == pytest.approx(float(probabilities[index]))
+
+
+def test_health_responds_while_threadpool_predicts(
+    api_model_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = Event()
+    release = Event()
+
+    def delayed_predict(model: Pipeline, features: Sequence[float]) -> Prediction:
+        started.set()
+        if not release.wait(timeout=10):
+            raise TimeoutError("Test did not release prediction")
+        return predict(model, features)
+
+    monkeypatch.setenv("INFERENCE_MODE", "threadpool")
+    monkeypatch.setattr(main_module, "load_model", lambda: load_model(api_model_path))
+    monkeypatch.setattr(main_module, "predict", delayed_predict)
+
+    with TestClient(main_module.app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        prediction = pool.submit(client.post, "/predict", json=VALID_PAYLOAD)
+        try:
+            assert started.wait(timeout=5)
+            health = pool.submit(client.get, "/health").result(timeout=5)
+            assert health.status_code == 200
+            assert not prediction.done()
+        finally:
+            release.set()
+        assert prediction.result(timeout=5).status_code == 200
+
+
+def test_metrics_with_root_path(api_model_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main_module, "load_model", lambda: load_model(api_model_path))
+    with TestClient(main_module.app, root_path="/api") as client:
+        assert client.post("/api/predict", json=VALID_PAYLOAD).status_code == 200
+        assert client.post("/api/predict", json={}).status_code == 422
+        assert client.get("/api/health").status_code == 200
+        stats = client.get("/api/metrics").json()
+        assert stats["total_requests"] == 3
+        assert stats["predictions"]["total_requests"] == 2
+        assert stats["predictions"]["status_codes"] == {"200": 1, "422": 1}
+
+
+def test_middleware_converts_ns_to_ms(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = iter([1_000_000_000, 1_003_000_000])
+    monkeypatch.setattr(main_module, "perf_counter_ns", lambda: next(ticks))
+    response = client.post("/predict", json=VALID_PAYLOAD)
+    assert response.status_code == 200
+
+    stats = main_module.app.state.metrics.snapshot()
+    predictions = main_module.app.state.prediction_metrics.snapshot()
+    assert stats["average_response_time_ms"] == 3.0
+    assert predictions["average_response_time_ms"] == 3.0
+
+
+def test_prediction_openapi(client: TestClient) -> None:
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert set(schemas["PredictionResponse"]["properties"]["prediction"]["enum"]) == {
+        "setosa",
+        "versicolor",
+        "virginica",
+    }
+    for field in schemas["InputData"]["properties"].values():
+        assert "centimeters" in field["description"]

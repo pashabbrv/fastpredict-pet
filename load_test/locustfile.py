@@ -20,6 +20,10 @@ class PredictionUser(HttpUser):
             timeout=5,
             catch_response=True,
         ) as response:
+            if response.error is not None:
+                response.failure(response.error)
+                return
+
             if response.status_code != 200:
                 response.failure(f"Unexpected status: {response.status_code}")
                 return

@@ -3,8 +3,9 @@ from typing import Annotated, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-# Technical input ceiling for the Iris pipeline, not a biological cutoff.
 MAX_FEATURE = float(np.finfo(np.float32).max)
+
+PredictionClass = Literal["setosa", "versicolor", "virginica"]
 
 PositiveFeature = Annotated[
     float,
@@ -15,10 +16,10 @@ PositiveFeature = Annotated[
 class InputData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sepal_length: PositiveFeature
-    sepal_width: PositiveFeature
-    petal_length: PositiveFeature
-    petal_width: PositiveFeature
+    sepal_length: PositiveFeature = Field(description="Sepal length in centimeters")
+    sepal_width: PositiveFeature = Field(description="Sepal width in centimeters")
+    petal_length: PositiveFeature = Field(description="Petal length in centimeters")
+    petal_width: PositiveFeature = Field(description="Petal width in centimeters")
 
     def to_features(self) -> list[float]:
         return [
@@ -30,7 +31,7 @@ class InputData(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    prediction: str
+    prediction: PredictionClass
     confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
 
 

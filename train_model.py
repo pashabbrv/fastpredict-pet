@@ -1,6 +1,8 @@
+import os
 from collections.abc import Callable
 from pathlib import Path
 from statistics import median
+from tempfile import NamedTemporaryFile
 from time import perf_counter_ns
 
 import joblib
@@ -8,15 +10,17 @@ from sklearn.datasets import load_iris
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from app.model_loader import (
     MODEL_PATH,
+    SMOKE_FEATURES,
     Prediction,
     load_model,
     predict,
     predict_raw,
+    validate_model,
 )
 
 # artifacts/model.pkl is trained and served with scikit-learn 1.7.2.
@@ -55,10 +59,24 @@ def train_model(model_path: Path = MODEL_PATH) -> dict[str, float]:
         "f1_macro": float(f1_score(y_test, predictions, average="macro")),
     }
 
-    model_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, model_path)
+    save_model(model, model_path)
 
     return metrics
+
+
+def save_model(model: Pipeline, model_path: Path) -> None:
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        dir=model_path.parent, prefix=f".{model_path.name}.", suffix=".tmp", delete=False
+    ) as temporary:
+        temporary_path = Path(temporary.name)
+
+    try:
+        joblib.dump(model, temporary_path)
+        validate_model(load_model(temporary_path))
+        os.replace(temporary_path, model_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
 def benchmark_prediction(
@@ -84,7 +102,7 @@ def main() -> None:
     print(f"F1 macro: {metrics['f1_macro']:.4f}")
     print(f"Model saved to: {MODEL_PATH}")
 
-    sample = [5.1, 3.5, 1.4, 0.2]
+    sample = SMOKE_FEATURES
 
     model = load_model()
 

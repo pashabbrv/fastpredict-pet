@@ -27,7 +27,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install Poetry
-        run: python -m pip install poetry==2.5.1
+        run: python -m pip install poetry==2.5.1 poetry-plugin-export==1.10.2
 
       - name: Install dependencies
         run: |
@@ -36,6 +36,11 @@ jobs:
 
       - name: Check dependency lock
         run: poetry check --lock
+
+      - name: Check exported runtime dependencies
+        run: |
+          poetry export --only main --without-hashes -f requirements.txt -o /tmp/requirements.txt
+          diff -u --strip-trailing-cr requirements.txt /tmp/requirements.txt
 
       - name: Run quality checks and tests
         run: make check
@@ -58,10 +63,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          trap 'docker logs fastpredict 2>/dev/null || true; docker rm -f fastpredict >/dev/null 2>&1 || true' EXIT
+          container=fastpredict-ci
+          trap 'docker logs "$container" 2>/dev/null || true; make docker-stop PORT=8000 CONTAINER_NAME="$container" >/dev/null 2>&1 || true' EXIT
 
           for mode in direct threadpool; do
-            make docker-run MODE="$mode"
+            make docker-run MODE="$mode" PORT=8000 CONTAINER_NAME="$container"
 
             curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
               http://127.0.0.1:8000/health |
@@ -70,10 +76,34 @@ jobs:
             curl -fsS http://127.0.0.1:8000/metrics |
               python3 -c 'import json, sys; assert json.load(sys.stdin)["inference_mode"] == sys.argv[1]' "$mode"
 
-            curl -fsS -X POST http://127.0.0.1:8000/predict \
-              -H "Content-Type: application/json" \
-              -d '{"sepal_length":5.1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}' |
-              python3 -c 'import json, sys; data = json.load(sys.stdin); assert data["prediction"] == "setosa"; assert 0 <= data["confidence"] <= 1'
+            docker exec -i "$container" python - <<'PY'
+          import json
+          import math
+          import urllib.request
 
-            make docker-stop
+          import joblib
+
+          model = joblib.load("/app/artifacts/model.pkl")
+          samples = [
+              ([5.1, 3.5, 1.4, 0.2], "setosa"),
+              ([6.0, 2.9, 4.5, 1.5], "versicolor"),
+              ([6.5, 3.0, 5.8, 2.2], "virginica"),
+          ]
+          fields = ("sepal_length", "sepal_width", "petal_length", "petal_width")
+          for features, expected in samples:
+              request = urllib.request.Request(
+                  "http://127.0.0.1:8000/predict",
+                  data=json.dumps(dict(zip(fields, features))).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urllib.request.urlopen(request, timeout=5) as response:
+                  result = json.load(response)
+                  assert response.status == 200
+              probabilities = model.predict_proba([features])[0]
+              class_index = list(model.classes_).index(expected)
+              assert result["prediction"] == expected
+              assert math.isclose(result["confidence"], float(probabilities[class_index]), rel_tol=1e-9)
+          PY
+
+            make docker-stop PORT=8000 CONTAINER_NAME="$container"
           done

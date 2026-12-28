@@ -34,3 +34,10 @@ def test_metrics_snapshot_isolated() -> None:
     snapshot["status_codes"][200] = 100
 
     assert metrics.snapshot()["status_codes"][200] == 1
+
+
+def test_average_uses_all_request_durations() -> None:
+    metrics = RequestMetrics()
+    for duration_ms in (1.0, 3.0, 11.0):
+        metrics.record(status_code=200, duration_ms=duration_ms)
+    assert metrics.snapshot()["average_response_time_ms"] == 5.0

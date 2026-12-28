@@ -11,7 +11,7 @@ from sklearn.pipeline import Pipeline
 from starlette.middleware.base import RequestResponseEndpoint
 
 from app.metrics import RequestMetrics
-from app.model_loader import load_model, predict
+from app.model_loader import load_model, predict, validate_model
 from app.schemas import (
     ErrorResponse,
     HealthResponse,
@@ -29,7 +29,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if inference_mode not in {"direct", "threadpool"}:
         raise ValueError("INFERENCE_MODE must be 'direct' or 'threadpool'")
 
-    app.state.model = load_model()
+    model = load_model()
+    validate_model(model)
+    app.state.model = model
     app.state.inference_mode = inference_mode
     app.state.metrics = RequestMetrics()
     app.state.prediction_metrics = RequestMetrics()
@@ -53,14 +55,12 @@ app = FastAPI(
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-    # Echoing raw inputs such as infinity can break JSON serialization.
     errors = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @app.exception_handler(Exception)
 async def internal_error(request: Request, exc: Exception) -> JSONResponse:
-    # Starlette re-raises server errors for Uvicorn to log with the traceback.
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -81,7 +81,7 @@ async def collect_metrics(
 
         metrics: RequestMetrics = request.app.state.metrics
         metrics.record(status_code, duration_ms)
-        if request.method == "POST" and request.scope["path"] == "/predict":
+        if request.method == "POST" and request.scope.get("endpoint") is predict_endpoint:
             request.app.state.prediction_metrics.record(status_code, duration_ms)
 
 
