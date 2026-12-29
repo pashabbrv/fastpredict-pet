@@ -1,0 +1,41 @@
+[project]
+name = "fastpredict"
+version = "0.1.0"
+description = "High-performance ML inference service"
+requires-python = ">=3.11,<3.12"
+dependencies = ["fastapi (>=0.168.5,<0.169.0)", "uvicorn[standard] (>=0.58.0,<0.59.0)", "pydantic (>=2.14.4,<3.0.0)", "scikit-learn (==1.7.2)", "numpy (==2.2.6)", "joblib (==1.5.2)"]
+
+[tool.poetry]
+package-mode = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[dependency-groups]
+dev = [
+    "pytest (>=9.2.0,<10.0.0)",
+    "ruff (>=0.17.8,<0.18.0)",
+    "mypy (>=2.5.0,<3.0.0)",
+    "bandit (>=1.9.4,<2.0.0)",
+    "pre-commit (>=4.7.0,<5.0.0)",
+    "locust (>=2.48.0,<3.0.0)",
+    "httpx2 (>=2.18.2,<3.0.0)"
+]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "joblib"]
+ignore_missing_imports = true
